@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Board Exam Portal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+        
+        :root {
+            --app-bg: #f8fafc;
+            --primary: #4f46e5;
+            --secondary: #10b981;
+        }
+
+        body { 
+            font-family: 'Plus Jakarta Sans', sans-serif; 
+            background-color: var(--app-bg);
+            color: #1e293b;
+            -webkit-tap-highlight-color: transparent;
+            overflow-x: hidden;
+            width: 100%;
+        }
+
+        .glass-card {
+            background: white;
+            border: 1px solid #f1f5f9;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+            border-radius: 20px;
+        }
+
+        .active-tab {
+            background-color: var(--primary) !important;
+            color: white !important;
+        }
+
+        .bottom-drawer {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: white;
+            z-index: 200;
+            transform: translateY(100%);
+            transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            border-top-left-radius: 32px;
+            border-top-right-radius: 32px;
+            box-shadow: 0 -10px 25px -5px rgba(0, 0, 0, 0.1);
+            padding: 24px;
+            padding-bottom: 40px;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .bottom-drawer.open {
+            transform: translateY(0);
+        }
+
+        .drawer-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.5);
+            backdrop-filter: blur(4px);
+            z-index: 150;
+            display: none;
+        }
+
+        .drawer-overlay.show {
+            display: block;
+        }
+
+        /* FAB - Floating Action Buttons */
+        .fab-container {
+            position: fixed;
+            bottom: 30px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 100;
+        }
+
+        .fab-btn {
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 20px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.15);
+            border: none;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .fab-btn:active { transform: scale(0.9); }
+        .bg-scan { background: #4f46e5; }
+        .bg-book { background: #10b981; }
+
+        .loading-spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid var(--primary);
+            border-radius: 50%;
+            width: 28px;
+            height: 28px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div id="loadingOverlay" class="fixed inset-0 bg-white/90 backdrop-blur-md z-[9999] hidden flex-col items-center justify-center">
+        <div class="loading-spinner mb-4"></div>
+        <p id="loadingText" class="text-sm font-bold text-slate-600">Processing...</p>
+    </div>
+
+    <div id="app" class="min-h-screen w-full max-w-md mx-auto relative bg-slate-50 shadow-2xl">
+        <!-- Views will load here -->
+    </div>
+
+    <!-- UI Components for Drawers -->
+    <div id="drawerOverlay" class="drawer-overlay" onclick="closeDrawer()"></div>
+    <div id="actionDrawer" class="bottom-drawer">
+        <div class="w-12 h-1.5 bg-slate-200 rounded-full mx-auto mb-6"></div>
+        <div id="drawerContent"></div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, addDoc, onSnapshot, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyDuUPbQV2-DJXYobpIImQ3r-PRUU1jqfdI",
+            authDomain: "boardexam-e513f.firebaseapp.com",
+            projectId: "boardexam-e513f",
+            storageBucket: "boardexam-e513f.firebasestorage.app",
+            messagingSenderId: "366673297003",
+            appId: "1:366673297003:web:4fa8d54439ead5ef367b2e"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = "board-exam-portal-v3";
+        const geminiKey = ""; 
+
+        let userRole = null;
+        let activeTab = 'objective';
+        let currentSubjects = ["Physics", "Chemistry", "Maths", "Biology", "English", "Urdu", "Islamiat", "Pak Studies"];
+        let currentBoards = ["Rawalpindi", "Lahore", "Federal", "Multan", "Faisalabad", "Sargodha", "Karachi", "Peshawar"];
+
+        // --- GLOBAL ACTIONS ---
+        window.openDrawer = (type) => {
+            const drawer = document.getElementById('actionDrawer');
+            const overlay = document.getElementById('drawerOverlay');
+            const content = document.getElementById('drawerContent');
+
+            overlay.classList.add('show');
+            drawer.classList.add('open');
+
+            if (type === 'scan') {
+                content.innerHTML = `
+                    <h3 class="text-xl font-bold mb-4">Scan Paper (AI)</h3>
+                    <div class="space-y-4">
+                        <select id="exBoard" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                            <option value="">Select Board</option>
+                            ${currentBoards.map(b => `<option value="${b}">${b}</option>`).join('')}
+                        </select>
+                        <select id="exGrade" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                            <option value="">Select Grade</option>
+                            <option>9th</option><option>10th</option><option>11th</option><option>12th</option>
+                        </select>
+                        <select id="exSub" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                            <option value="">Select Subject</option>
+                            ${currentSubjects.map(s => `<option>${s}</option>`).join('')}
+                        </select>
+                        <select id="exType" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                            <option value="objective">Objective (MCQs)</option>
+                            <option value="subjective">Subjective (Questions)</option>
+                        </select>
+                        <label class="block w-full py-4 bg-indigo-600 text-white text-center rounded-xl font-bold cursor-pointer">
+                            UPLOAD PAPER IMAGE
+                            <input type="file" class="hidden" accept="image/*" onchange="window.handleScan(this)">
+                        </label>
+                    </div>
+                `;
+            } else if (type === 'book') {
+                content.innerHTML = `
+                    <h3 class="text-xl font-bold mb-4">Add New Book</h3>
+                    <div class="space-y-4">
+                        <input id="bookTitle" placeholder="Book Title" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                        <select id="bookBoard" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                            <option value="">Select Board</option>
+                            ${currentBoards.map(b => `<option value="${b}">${b}</option>`).join('')}
+                        </select>
+                        <select id="bookGrade" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                            <option value="">Select Grade</option>
+                            <option>9th</option><option>10th</option><option>11th</option><option>12th</option>
+                        </select>
+                        <input id="bookLink" placeholder="Google Drive PDF Link" class="w-full p-3 bg-slate-100 rounded-xl border-0 font-bold">
+                        <button onclick="window.saveBook()" class="w-full py-4 bg-emerald-600 text-white rounded-xl font-bold">SAVE BOOK</button>
+                    </div>
+                `;
+            }
+        };
+
+        window.closeDrawer = () => {
+            document.getElementById('actionDrawer').classList.remove('open');
+            document.getElementById('drawerOverlay').classList.remove('show');
+        };
+
+        window.handleScan = async (input) => {
+            const file = input.files[0]; if(!file) return;
+            const config = {
+                board: document.getElementById('exBoard').value,
+                grade: document.getElementById('exGrade').value,
+                subject: document.getElementById('exSub').value,
+                type: document.getElementById('exType').value
+            };
+            if(!config.board || !config.grade || !config.subject) return alert("Pehle details bharein!");
+
+            closeDrawer();
+            document.getElementById('loadingOverlay').classList.remove('hidden');
+            
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = async () => {
+                const base64 = reader.result.split(',')[1];
+                const prompt = `Convert this ${config.type} paper to JSON array: [{text, options, correctAnswer, type, board, grade, subject}]. Subject: ${config.subject}, Grade: ${config.grade}.`;
+                try {
+                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${geminiKey}`, {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: "image/jpeg", data: base64 } }] }], generationConfig: { responseMimeType: "application/json" } })
+                    });
+                    const data = await res.json();
+                    const questions = JSON.parse(data.candidates[0].content.parts[0].text);
+                    for(let q of questions) {
+                        await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'questions'), { ...q, createdAt: Date.now() });
+                    }
+                    alert("Paper added to database!");
+                } catch(e) { alert("AI Scan Error"); }
+                document.getElementById('loadingOverlay').classList.add('hidden');
+            };
+        };
+
+        window.saveBook = async () => {
+            const data = {
+                title: document.getElementById('bookTitle').value,
+                board: document.getElementById('bookBoard').value,
+                grade: document.getElementById('bookGrade').value,
+                link: document.getElementById('bookLink').value,
+                createdAt: Date.now()
+            };
+            if(!data.title || !data.link) return alert("Fill all fields");
+            await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'books'), data);
+            closeDrawer();
+            alert("Book added!");
+        };
+
+        window.switchTab = (tab) => {
+            activeTab = tab;
+            loadView();
+        };
+
+        window.deleteItem = async (col, id) => {
+            if(confirm("Delete this?")) {
+                await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', col, id));
+            }
+        };
+
+        const loadView = () => {
+            const isAdmin = userRole === 'admin';
+            const container = document.getElementById('app');
+            
+            container.innerHTML = `
+                <header class="bg-white p-6 sticky top-0 z-50 border-b">
+                    <div class="flex justify-between items-center mb-6">
+                        <div>
+                            <h1 class="text-xl font-black">Board Exam AI</h1>
+                            <p class="text-[10px] font-bold text-indigo-600 uppercase tracking-widest">${isAdmin ? 'Admin Mode' : 'Student Mode'}</p>
+                        </div>
+                        <button onclick="window.location.reload()" class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center"><i class="fas fa-power-off text-slate-400"></i></button>
+                    </div>
+                    <div class="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
+                        <button onclick="switchTab('objective')" class="px-5 py-2.5 rounded-full text-xs font-bold transition-all ${activeTab === 'objective' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}">MCQs</button>
+                        <button onclick="switchTab('subjective')" class="px-5 py-2.5 rounded-full text-xs font-bold transition-all ${activeTab === 'subjective' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}">Questions</button>
+                        <button onclick="switchTab('books')" class="px-5 py-2.5 rounded-full text-xs font-bold transition-all ${activeTab === 'books' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}">Library</button>
+                    </div>
+                </header>
+
+                <main class="p-4 pb-32">
+                    <div id="dataList" class="space-y-4"></div>
+                </main>
+
+                <!-- THE FLOATING BUTTONS (FIXED) -->
+                ${isAdmin ? `
+                    <div class="fab-container">
+                        <button onclick="openDrawer('book')" class="fab-btn bg-book">
+                            <i class="fas fa-book-medical"></i>
+                        </button>
+                        <button onclick="openDrawer('scan')" class="fab-btn bg-scan">
+                            <i class="fas fa-camera"></i>
+                        </button>
+                    </div>
+                ` : ''}
+            `;
+
+            const list = document.getElementById('dataList');
+            const collectionName = activeTab === 'books' ? 'books' : 'questions';
+
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', collectionName), (snap) => {
+                let html = "";
+                const items = snap.docs.map(d => ({id: d.id, ...d.data()}))
+                    .filter(i => activeTab === 'books' ? true : i.type === activeTab);
+
+                if(items.length === 0) {
+                    list.innerHTML = `<p class="text-center py-20 text-slate-400 font-bold">No items found</p>`;
+                    return;
+                }
+
+                items.forEach(i => {
+                    if (activeTab === 'books') {
+                        html += `
+                            <div class="glass-card p-4 flex justify-between items-center">
+                                <div>
+                                    <h4 class="font-bold text-slate-800 text-sm">${i.title}</h4>
+                                    <p class="text-[10px] text-slate-400 font-bold uppercase">${i.board} | ${i.grade}</p>
+                                </div>
+                                <div class="flex gap-2">
+                                    <a href="${i.link}" target="_blank" class="w-8 h-8 bg-indigo-50 text-indigo-600 flex items-center justify-center rounded-lg"><i class="fas fa-download text-xs"></i></a>
+                                    ${isAdmin ? `<button onclick="deleteItem('books', '${i.id}')" class="text-red-200"><i class="fas fa-trash"></i></button>` : ''}
+                                </div>
+                            </div>
+                        `;
+                    } else {
+                        html += `
+                            <div class="glass-card p-5">
+                                <div class="flex justify-between mb-2">
+                                    <span class="text-[9px] font-black bg-indigo-50 text-indigo-600 px-2 rounded uppercase">${i.board} • ${i.grade}</span>
+                                    ${isAdmin ? `<button onclick="deleteItem('questions', '${i.id}')" class="text-slate-200"><i class="fas fa-trash-alt"></i></button>` : ''}
+                                </div>
+                                <p class="text-sm font-bold text-slate-800">${i.text}</p>
+                                ${i.options ? `<div class="mt-3 grid gap-2">${i.options.map(o => `<div class="p-2.5 bg-slate-50 rounded-xl text-xs font-semibold border border-slate-100">${o}</div>`).join('')}</div>` : ''}
+                            </div>
+                        `;
+                    }
+                });
+                list.innerHTML = html;
+            });
+        };
+
+        const showLogin = () => {
+            document.getElementById('app').innerHTML = `
+                <div class="min-h-screen bg-slate-900 flex items-center justify-center p-8">
+                    <div class="w-full max-w-xs text-center">
+                        <div class="w-16 h-16 bg-indigo-600 rounded-2xl flex items-center justify-center text-white mx-auto mb-8 shadow-2xl"><i class="fas fa-graduation-cap text-2xl"></i></div>
+                        <h2 class="text-2xl font-black text-white mb-8">Exam Portal</h2>
+                        <div class="space-y-4">
+                            <input id="u" placeholder="Username" class="w-full p-4 bg-slate-800 rounded-2xl text-white outline-none border-0 font-bold">
+                            <input id="p" type="password" placeholder="Password" class="w-full p-4 bg-slate-800 rounded-2xl text-white outline-none border-0 font-bold">
+                            <button onclick="window.loginUser()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black uppercase tracking-widest shadow-lg">Enter Portal</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        };
+
+        window.loginUser = async () => {
+            const u = document.getElementById('u').value.trim().toLowerCase();
+            const p = document.getElementById('p').value;
+            const userSnap = await getDoc(doc(db, 'artifacts', appId, 'users_db', u));
+            if(userSnap.exists() && userSnap.data().password === p) {
+                userRole = userSnap.data().role;
+                await signInAnonymously(auth);
+                await setDoc(doc(db, 'artifacts', appId, 'active_sessions', auth.currentUser.uid), { role: userRole });
+                loadView();
+            } else alert("Mislat credentials!");
+        };
+
+        onAuthStateChanged(auth, async (u) => {
+            if(u) {
+                const session = await getDoc(doc(db, 'artifacts', appId, 'active_sessions', u.uid));
+                if(session.exists()) { userRole = session.data().role; loadView(); } else showLogin();
+            } else showLogin();
+        });
+    </script>
+</body>
+</html>
